@@ -11,6 +11,7 @@ from tradingview_screener.column import Column
 
 if TYPE_CHECKING:
     import pandas as pd
+    from typing import Literal, Any
     from typing_extensions import Self
     from tradingview_screener.models import (
         QueryDict,
@@ -266,6 +267,63 @@ class Query:
         return self
 
     def where2(self, operation: OperationDict) -> Self:
+        """
+        Filter screener using AND/OR operators (nested expressions also allowed)
+
+        Rules:
+        1. The argument passed to `where2()` **must** be wrapped in `And()` or `Or()`.
+        2. `And()` and `Or()` can accept one or more conditions as arguments.
+        3. Conditions can be simple (e.g., `Column('field') == 'value'`) or complex, allowing nesting of `And()` and `Or()` to create intricate logical filters.
+        4. Unlike the `where()` method, which only supports chaining conditions with the `AND` operator, `where2()` allows mixing and nesting of `AND` and `OR` operators.
+
+        Examples:
+
+        1. **Combining conditions with `OR` and nested `AND`:**
+           ```python
+           Query()
+           .select('type', 'typespecs')
+           .where2(
+               Or(
+                   And(Column('type') == 'stock', Column('typespecs').has(['common', 'preferred'])),
+                   And(Column('type') == 'fund', Column('typespecs').has_none_of(['etf'])),
+                   Column('type') == 'dr',
+               )
+           )
+           ```
+
+           This query filters entities where:
+           - The `type` is `'stock'` and `typespecs` contains `'common'` or `'preferred'`, **OR**
+           - The `type` is `'fund'` and `typespecs` does not contain `'etf'`, **OR**
+           - The `type` is `'dr'`.
+
+        2. **Mixing conditions with `OR`:**
+           ```python
+           Query().where2(
+               Or(
+                   And(col('type') == 'stock', col('typespecs').has(['common'])),
+                   col('type') == 'fund',
+               )
+           )
+           ```
+           This query filters entities where:
+           - The `type` is `'stock'` and `typespecs` contains `'common'`, **OR**
+           - The `type` is `'fund'`.
+
+        3. **Combining conditions with `AND`:**
+           ```python
+           Query()
+           .set_markets('crypto')
+           .where2(
+               And(
+                   col('exchange').isin(['UNISWAP3POLYGON', 'VERSEETH', 'a', 'fffffffff']),
+                   col('currency_id') == 'USD',
+               )
+           )
+           ```
+           This query filters entities in the `'crypto'` market where:
+           - The `exchange` is one of `'UNISWAP3POLYGON', 'VERSEETH', 'a', 'fffffffff'`, **AND**
+           - The `currency_id` is `'USD'`.
+        """
         self.query['filter2'] = operation['operation']
         return self
 
@@ -273,12 +331,19 @@ class Query:
         self, column: Column | str, ascending: bool = True, nulls_first: bool = False
     ) -> Self:
         """
-        # TODO add docu
+        Applies sorting to the query results based on the specified column.
 
-        :param column:
-        :param ascending:
-        :param nulls_first:
-        :return:
+        Examples:
+
+        >>> Query().order_by('volume', ascending=False)  # sort descending
+        >>> Query().order_by('close', ascending=True)
+        >>> Query().order_by('dividends_yield_current', ascending=False, nulls_first=False)
+
+        :param column: Either a `Column` object or a string with the column name.
+        :param ascending: Set to True for ascending order (default), or False for descending.
+        :param nulls_first: If True, places `None` values at the beginning of the results. Defaults
+        to False.
+        :return: The updated query object.
         """
         dct: SortByDict = {
             'sortBy': column.name if isinstance(column, Column) else column,
@@ -390,6 +455,8 @@ class Query:
         """
         Set the tickers you wish to receive information on.
 
+        Note that this resets the markets and sets the URL market to `global`.
+
         Examples:
 
         >>> q = Query().select('name', 'market', 'close', 'volume', 'VWAP', 'MACD.macd')
@@ -414,11 +481,14 @@ class Query:
         :return: Self
         """
         self.query.setdefault('symbols', {})['tickers'] = list(tickers)
+        self.set_markets()
         return self
 
     def set_index(self, *indexes: str) -> Self:
         """
-        Filter data to include only the tickers/components of a specified index.
+        Scan only the equities that are in in the given index (or indexes).
+
+        Note that this resets the markets and sets the URL market to `global`.
 
         Examples:
 
@@ -461,7 +531,8 @@ class Query:
         """
         self.query.setdefault('preset', 'index_components_market_pages')
         self.query.setdefault('symbols', {})['symbolset'] = list(indexes)
-        self.url = URL.format(market='global')
+        # reset markets list and URL to `/global`
+        self.set_markets()
         return self
 
     # def set_currency(self, currency: Literal['symbol', 'market'] | str) -> Self:
@@ -492,10 +563,6 @@ class Query:
     #     else:
     #         self.query['price_conversion'] = {'to_currency': currency}
     #     return self
-
-    # TODO: add tests for set_ticker() and set_index() and make sure if its necessary to reset the
-    #  URL or markets property
-    #  and review the docs again
 
     def set_property(self, key: str, value: Any) -> Self:
         self.query[key] = value
@@ -535,16 +602,16 @@ class Query:
 
     def get_scanner_data(self, **kwargs) -> tuple[int, pd.DataFrame]:
         """
-        Perform a POST web-request and return the data from the API as a DataFrame.
+        Perform a POST web-request and return the data from the API as a DataFrame (along with
+        the number of rows/tickers that matched your query).
 
         Note that you can pass extra keyword-arguments that will be forwarded to `requests.post()`,
         this can be very useful if you want to pass your own headers/cookies.
 
         ### Live/Delayed data
 
-        If you have paid for a live data add-on with TradingView, you want to pass your own
-        headers and cookies to access that real-time data, otherwise you
-        # TODO finish this and add to the README too
+        Note that to get live-data you have to authenticate, which is done by passing your cookies.
+        Have a look in the README at the "Real-Time Data Access" sections.
 
         :param kwargs: kwargs to pass to `requests.post()`
         :return: a tuple consisting of: (total_count, dataframe)
@@ -573,7 +640,6 @@ class Query:
         return isinstance(other, Query) and self.query == other.query and self.url == other.url
 
 
-# TODO: should get_scanner_data() return the raw data instead of DF?
 # TODO: Query should have no defaults (except limit), and a separate module should have all the
 #  default screeners
 # TODO: add all presets

@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "tradingview-screener"
-version = "2.5.0"
+version = "3.1.0"
 description = "A package for creating stock screeners with the TradingView API"
 authors = ["shner-elmo <770elmo@gmail.com>"]
 license = "MIT"
@@ -29,7 +29,7 @@ classifiers = [
 [tool.poetry.dependencies]
 python = ">=3.9"
 requests = "2.*"
-pandas = "2.*"
+pandas = ">=2"   # ผ่อนจาก 2.* — ใช้กับ pandas 3.0.5 บน cloud ได้ (ทดสอบ 2026-12-02)
 
 [tool.poetry.group.dev.dependencies]
 ipython = "^8.16.1"
